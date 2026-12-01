@@ -1,0 +1,20 @@
+services:
+  autonix:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: autonix
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      AUTONIX_PORT: "8080"
+      AUTONIX_HOST: "0.0.0.0"
+      AUTONIX_INTERVAL_SEC: "300"
+      AUTONIX_DRY_RUN: "false"
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - ./state:/app/state
+      - ./reports:/app/reports
+      - ./config/autonix.conf:/app/config/autonix.conf:ro

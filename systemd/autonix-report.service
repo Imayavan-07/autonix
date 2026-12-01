@@ -1,0 +1,11 @@
+[Unit]
+Description=Autonix Daily HTML Health Report Generator
+After=local-fs.target
+
+[Service]
+Type=oneshot
+Environment=AUTONIX_SYSTEM_MODE=1
+ExecStart=/usr/local/bin/autonix-report.sh --yesterday
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=autonix-report

@@ -1,0 +1,12 @@
+[Unit]
+Description=Autonix System & Network Monitor and Self-Healer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=AUTONIX_SYSTEM_MODE=1
+ExecStart=/usr/local/bin/autonix-monitor.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=autonix-monitor
