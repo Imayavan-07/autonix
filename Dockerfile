@@ -1,3 +1,11 @@
+FROM node:22-alpine AS frontend-builder
+
+WORKDIR /build
+COPY frontend/package.json ./
+RUN npm install --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
 FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -29,7 +37,7 @@ COPY bin/ /app/bin/
 COPY lib/ /app/lib/
 COPY config/ /app/config/
 COPY backend/ /app/backend/
-COPY frontend/ /app/frontend/
+COPY --from=frontend-builder /build/dist /app/frontend/dist
 
 RUN chmod +x /app/bin/*.sh /app/lib/*.sh /app/backend/server.py \
     && mkdir -p /app/state/data /app/state/logs /app/reports

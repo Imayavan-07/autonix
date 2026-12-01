@@ -17,4 +17,4 @@ services:
     volumes:
       - ./state:/app/state
       - ./reports:/app/reports
-      - ./config/autonix.conf:/app/config/autonix.conf:ro
+      - ./config/autonix.conf:/app/config/autonix.conf

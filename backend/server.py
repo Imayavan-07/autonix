@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
 Autonix Backend Server
-Serves the custom frontend dashboard, static HTML reports, and a JSON REST API
-connected to the Bash monitoring, network-healing, and report-generation scripts.
+Serves the ReactJS frontend, static HTML reports, and a JSON REST API
+connected to the Bash monitoring, network-healing, report-generation, and
+editable configuration system.
 """
 
 from __future__ import annotations
@@ -12,16 +13,17 @@ import json
 import mimetypes
 import os
 import re
+import shlex
 import subprocess
 import threading
-import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 APP_ROOT = Path(__file__).resolve().parent.parent
-FRONTEND_DIR = APP_ROOT / "frontend"
+FRONTEND_ROOT = APP_ROOT / "frontend"
+FRONTEND_DIST = FRONTEND_ROOT / "dist"
 BIN_DIR = APP_ROOT / "bin"
 CONFIG_PATH = Path(os.environ.get("AUTONIX_CONFIG", APP_ROOT / "config" / "autonix.conf"))
 
@@ -36,11 +38,39 @@ INTERVAL_SEC = int(os.environ.get("AUTONIX_INTERVAL_SEC", "300"))
 DEFAULT_DRY_RUN = os.environ.get("AUTONIX_DRY_RUN", "false").lower() == "true"
 
 RUN_LOCK = threading.Lock()
+CONFIG_LOCK = threading.Lock()
+
+CONFIG_SCHEMA = {
+    "CPU_WARN_PCT": {"type": "int", "min": 1, "max": 100, "default": 85},
+    "MEM_WARN_PCT": {"type": "int", "min": 1, "max": 100, "default": 85},
+    "DISK_WARN_PCT": {"type": "int", "min": 1, "max": 100, "default": 90},
+    "DISK_MOUNTPOINTS": {"type": "array", "default": ["/"]},
+    "PING_TARGETS": {"type": "array", "default": ["1.1.1.1", "8.8.8.8"]},
+    "PING_COUNT": {"type": "int", "min": 1, "max": 20, "default": 3},
+    "PING_TIMEOUT_SEC": {"type": "int", "min": 1, "max": 30, "default": 2},
+    "PING_LOSS_WARN_PCT": {"type": "int", "min": 0, "max": 100, "default": 20},
+    "PING_LATENCY_WARN_MS": {"type": "int", "min": 1, "max": 10000, "default": 200},
+    "DNS_TEST_DOMAIN": {"type": "str", "default": "google.com"},
+    "NET_INTERFACE": {"type": "str", "default": "auto"},
+    "HEAL_ENABLED": {"type": "bool", "default": True},
+    "HEAL_COOLDOWN_SEC": {"type": "int", "min": 0, "max": 86400, "default": 900},
+    "HEAL_MAX_RETRIES": {"type": "int", "min": 1, "max": 10, "default": 2},
+    "NOTIFY_DESKTOP": {"type": "bool", "default": False},
+    "WEBHOOK_URL": {"type": "str", "default": ""},
+    "REPORT_RETENTION_DAYS": {"type": "int", "min": 1, "max": 3650, "default": 30},
+}
+
+SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
+SAFE_URL_RE = re.compile(r"^(|https?://[A-Za-z0-9._:/?#\[\]@!$&'()*+,;=%-]+)$")
 
 
 def ensure_dirs() -> None:
     for d in (DATA_DIR, LOG_DIR, REPORT_DIR, STATE_DIR):
         d.mkdir(parents=True, exist_ok=True)
+
+
+def get_static_dir() -> Path:
+    return FRONTEND_DIST if FRONTEND_DIST.is_dir() else FRONTEND_ROOT
 
 
 def build_subprocess_env() -> dict[str, str]:
@@ -171,25 +201,148 @@ def list_reports() -> list[dict]:
     return reports
 
 
-def parse_config() -> dict[str, str]:
-    cfg: dict[str, str] = {}
+def parse_config() -> dict:
+    cfg = {k: spec["default"] for k, spec in CONFIG_SCHEMA.items()}
     if not CONFIG_PATH.is_file():
         return cfg
-    with CONFIG_PATH.open("r", encoding="utf-8", errors="replace") as fh:
-        for raw in fh:
-            line = raw.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            cfg[k.strip()] = v.strip().strip('"')
+
+    with CONFIG_LOCK:
+        content = CONFIG_PATH.read_text(encoding="utf-8", errors="replace")
+
+    for raw in content.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip()
+        if k not in CONFIG_SCHEMA:
+            continue
+        spec = CONFIG_SCHEMA[k]
+        if spec["type"] == "int":
+            try:
+                cfg[k] = int(v)
+            except ValueError:
+                pass
+        elif spec["type"] == "bool":
+            cfg[k] = v.lower() == "true"
+        elif spec["type"] == "array":
+            inner = v.strip()
+            if inner.startswith("(") and inner.endswith(")"):
+                inner = inner[1:-1].strip()
+            try:
+                items = shlex.split(inner)
+                if items:
+                    cfg[k] = items
+            except ValueError:
+                pass
+        else:
+            cfg[k] = v.strip('"').strip("'")
     return cfg
 
 
+def validate_and_save_config(incoming: dict) -> tuple[bool, dict | str]:
+    current = parse_config()
+    updated: dict = {}
+
+    for key, spec in CONFIG_SCHEMA.items():
+        val = incoming.get(key, current[key])
+        t = spec["type"]
+
+        if t == "int":
+            try:
+                ival = int(val)
+            except (TypeError, ValueError):
+                return False, f"{key} must be an integer."
+            if ival < spec["min"] or ival > spec["max"]:
+                return False, f"{key} must be between {spec['min']} and {spec['max']}."
+            updated[key] = ival
+
+        elif t == "bool":
+            if isinstance(val, bool):
+                updated[key] = val
+            elif isinstance(val, str) and val.lower() in ("true", "false"):
+                updated[key] = val.lower() == "true"
+            else:
+                return False, f"{key} must be a boolean."
+
+        elif t == "array":
+            if isinstance(val, str):
+                items = [x.strip() for x in val.split(",") if x.strip()]
+            elif isinstance(val, list):
+                items = [str(x).strip() for x in val if str(x).strip()]
+            else:
+                return False, f"{key} must be a list of strings."
+            if not items:
+                return False, f"{key} cannot be empty."
+            for item in items:
+                if not SAFE_TOKEN_RE.match(item):
+                    return False, f"Invalid item '{item}' in {key}."
+            updated[key] = items
+
+        else:
+            sval = str(val).strip()
+            if key == "WEBHOOK_URL":
+                if not SAFE_URL_RE.match(sval):
+                    return False, "WEBHOOK_URL must be empty or a valid http(s) URL."
+            else:
+                if not sval or not SAFE_TOKEN_RE.match(sval):
+                    return False, f"Invalid value for {key}."
+            updated[key] = sval
+
+    def fmt_arr(items: list[str]) -> str:
+        return "(" + " ".join(f'"{x}"' for x in items) + ")"
+
+    lines = [
+        "# Autonix Configuration File",
+        "# ==========================",
+        "# Thresholds, targets, healing behavior, and alerting options.",
+        "",
+        "# Resource warning thresholds (percentages) - Alert-only",
+        f"CPU_WARN_PCT={updated['CPU_WARN_PCT']}",
+        f"MEM_WARN_PCT={updated['MEM_WARN_PCT']}",
+        f"DISK_WARN_PCT={updated['DISK_WARN_PCT']}",
+        f"DISK_MOUNTPOINTS={fmt_arr(updated['DISK_MOUNTPOINTS'])}",
+        "",
+        "# Network monitoring targets",
+        f"PING_TARGETS={fmt_arr(updated['PING_TARGETS'])}",
+        f"PING_COUNT={updated['PING_COUNT']}",
+        f"PING_TIMEOUT_SEC={updated['PING_TIMEOUT_SEC']}",
+        f"PING_LOSS_WARN_PCT={updated['PING_LOSS_WARN_PCT']}",
+        f"PING_LATENCY_WARN_MS={updated['PING_LATENCY_WARN_MS']}",
+        "",
+        f"DNS_TEST_DOMAIN=\"{updated['DNS_TEST_DOMAIN']}\"",
+        "",
+        "# Interface to monitor (\"auto\" detects default route interface)",
+        f"NET_INTERFACE=\"{updated['NET_INTERFACE']}\"",
+        "",
+        "# Network self-healing settings (Network-only healing)",
+        f"HEAL_ENABLED={'true' if updated['HEAL_ENABLED'] else 'false'}",
+        f"HEAL_COOLDOWN_SEC={updated['HEAL_COOLDOWN_SEC']}",
+        f"HEAL_MAX_RETRIES={updated['HEAL_MAX_RETRIES']}",
+        "",
+        "# Alerting options",
+        f"NOTIFY_DESKTOP={'true' if updated['NOTIFY_DESKTOP'] else 'false'}",
+        f"WEBHOOK_URL=\"{updated['WEBHOOK_URL']}\"",
+        "",
+        "# Report settings",
+        f"REPORT_RETENTION_DAYS={updated['REPORT_RETENTION_DAYS']}",
+        "",
+    ]
+
+    with CONFIG_LOCK:
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = CONFIG_PATH.with_suffix(".conf.tmp")
+        tmp_path.write_text("\n".join(lines), encoding="utf-8")
+        tmp_path.replace(CONFIG_PATH)
+
+    return True, updated
+
+
 class AutonixHandler(BaseHTTPRequestHandler):
-    server_version = "AutonixHTTP/1.0"
+    server_version = "AutonixHTTP/1.1"
 
     def log_message(self, format: str, *args) -> None:
-        # Keep stdout clean; only log errors or startup
         pass
 
     def _send_json(self, payload: dict | list, status: int = HTTPStatus.OK) -> None:
@@ -210,7 +363,10 @@ class AutonixHandler(BaseHTTPRequestHandler):
             ctype = "application/octet-stream"
         data = path.read_bytes()
         self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", f"{ctype}; charset=utf-8" if ctype.startswith("text/") or ctype == "application/javascript" else ctype)
+        self.send_header(
+            "Content-Type",
+            f"{ctype}; charset=utf-8" if ctype.startswith("text/") or ctype == "application/javascript" else ctype,
+        )
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -267,20 +423,21 @@ class AutonixHandler(BaseHTTPRequestHandler):
             self._send_file(REPORT_DIR / rel)
             return
 
-        # Frontend static files
+        static_dir = get_static_dir()
         if path == "/" or path == "":
-            self._send_file(FRONTEND_DIR / "index.html")
+            self._send_file(static_dir / "index.html")
             return
 
         safe_rel = path.lstrip("/")
         if ".." in safe_rel:
             self.send_error(HTTPStatus.BAD_REQUEST, "Invalid path")
             return
-        target = FRONTEND_DIR / safe_rel
+        target = static_dir / safe_rel
         if target.is_file():
             self._send_file(target)
         else:
-            self.send_error(HTTPStatus.NOT_FOUND, "Not found")
+            # SPA fallback to index.html for unknown frontend routes
+            self._send_file(static_dir / "index.html")
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
@@ -307,13 +464,32 @@ class AutonixHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/config":
+            ok, result = validate_and_save_config(body.get("config", body))
+            if ok:
+                self._send_json({"ok": True, "config": result})
+            else:
+                self._send_json({"ok": False, "error": result}, status=HTTPStatus.BAD_REQUEST)
+            return
+
+        self.send_error(HTTPStatus.NOT_FOUND, "Endpoint not found")
+
+    def do_PUT(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/config":
+            body = self._read_json_body()
+            ok, result = validate_and_save_config(body.get("config", body))
+            if ok:
+                self._send_json({"ok": True, "config": result})
+            else:
+                self._send_json({"ok": False, "error": result}, status=HTTPStatus.BAD_REQUEST)
+            return
         self.send_error(HTTPStatus.NOT_FOUND, "Endpoint not found")
 
 
 def scheduler_loop(stop_event: threading.Event) -> None:
     """Autonomous background monitor & daily report loop (used in Docker/standalone)."""
     last_report_date = ""
-    # Run an initial sample & report on startup if none exist for today
     today = dt.date.today().isoformat()
     if not (DATA_DIR / f"metrics-{today}.jsonl").exists():
         run_monitor(dry_run=DEFAULT_DRY_RUN)

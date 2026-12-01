@@ -80,17 +80,20 @@ sudo ./uninstall.sh --purge  # Removes everything
 
 ## Web Dashboard & Docker
 
-Autonix includes a custom web dashboard (`frontend/`) connected to a lightweight Python REST API (`backend/server.py`) that triggers checks, streams metrics/logs, and serves daily HTML reports.
+Autonix includes a **ReactJS (Vite)** operations dashboard (`frontend/`) connected to a lightweight Python REST API (`backend/server.py`) that triggers checks, streams metrics/logs, serves daily HTML reports, and lets you **edit all `autonix.conf` settings directly from the UI**.
 
-### Run Locally
+### Run with Docker Compose (Recommended)
 ```bash
+sudo docker compose up -d --build
+```
+Open `http://localhost:8080`. Metrics, logs, HTML reports, and configuration edits persist in `./state`, `./reports`, and `./config/autonix.conf`.
+
+### Local Development (React + Python Backend)
+```bash
+# Terminal 1: Start Python API backend
 python3 backend/server.py
-```
-Open `http://localhost:8080`.
 
-### Run with Docker Compose
-```bash
-docker compose up -d --build
+# Terminal 2: Start Vite React dev server (proxies /api & /reports to :8080)
+cd frontend && npm install && npm run dev
 ```
-Open `http://localhost:8080`. Metrics, logs, and HTML reports persist in `./state` and `./reports`.
 # autonix

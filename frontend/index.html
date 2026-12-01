@@ -1,151 +1,15 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Autonix — Network Monitor &amp; Self-Healer</title>
-  <link rel="stylesheet" href="/styles.css">
+  <title>Autonix - Network Monitor &amp; Self-Healer</title>
 </head>
+
 <body>
-  <div class="app-shell">
-    <header class="topbar">
-      <div class="brand">
-        <span class="pulse-dot" id="conn-dot" aria-hidden="true"></span>
-        <div>
-          <h1>Autonix</h1>
-          <p class="subtitle" id="host-meta">Connecting to backend...</p>
-        </div>
-      </div>
-
-      <div class="toolbar">
-        <label class="toggle-chip" title="Simulate healing actions without modifying system network state">
-          <input type="checkbox" id="dry-run-toggle" checked>
-          <span>Dry-Run</span>
-        </label>
-
-        <select id="refresh-select" aria-label="Auto refresh interval" class="select-input">
-          <option value="10000" selected>Refresh: 10s</option>
-          <option value="30000">Refresh: 30s</option>
-          <option value="0">Refresh: Off</option>
-        </select>
-
-        <button type="button" id="btn-run-check" class="btn btn-primary">Run Check Now</button>
-        <button type="button" id="btn-gen-report" class="btn btn-secondary">Generate Report</button>
-        <button type="button" id="btn-open-config" class="btn btn-ghost">Config</button>
-        <button type="button" id="btn-theme" class="btn btn-ghost" aria-label="Toggle color theme">Theme</button>
-      </div>
-    </header>
-
-    <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
-
-    <main>
-      <section class="kpi-grid" aria-label="Live system metrics">
-        <article class="card">
-          <div class="card-head">
-            <span class="kpi-label">CPU Usage</span>
-            <span class="badge badge-ok" id="cpu-badge">--</span>
-          </div>
-          <div class="kpi-val" id="cpu-val">--%</div>
-          <div class="kpi-sub" id="cpu-sub">Load: --</div>
-          <div class="chart-wrap" id="cpu-chart"></div>
-        </article>
-
-        <article class="card">
-          <div class="card-head">
-            <span class="kpi-label">Memory Usage</span>
-            <span class="badge badge-ok" id="mem-badge">--</span>
-          </div>
-          <div class="kpi-val" id="mem-val">--%</div>
-          <div class="kpi-sub" id="mem-sub">-- / -- MB</div>
-          <div class="chart-wrap" id="mem-chart"></div>
-        </article>
-
-        <article class="card">
-          <div class="card-head">
-            <span class="kpi-label">Disk (Max)</span>
-            <span class="badge badge-ok" id="disk-badge">--</span>
-          </div>
-          <div class="kpi-val" id="disk-val">--%</div>
-          <div class="kpi-sub" id="disk-sub">Mountpoints monitored</div>
-          <div class="chart-wrap" id="disk-chart"></div>
-        </article>
-
-        <article class="card">
-          <div class="card-head">
-            <span class="kpi-label">Network Health</span>
-            <span class="badge badge-ok" id="net-badge">--</span>
-          </div>
-          <div class="kpi-val" id="net-val">-- ms</div>
-          <div class="kpi-sub" id="net-sub">Loss: --% &middot; DNS: --</div>
-          <div class="chart-wrap" id="net-chart"></div>
-        </article>
-      </section>
-
-      <section class="split-grid">
-        <article class="card">
-          <div class="section-head">
-            <h2>Network &amp; Disk Details</h2>
-            <span class="muted" id="sample-meta">0 samples today</span>
-          </div>
-          <div class="net-stats" id="net-details"></div>
-          <h3 class="sub-heading">Disk Mountpoints</h3>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Mount</th><th>Size</th><th>Used</th><th>Avail</th><th>Usage</th></tr>
-              </thead>
-              <tbody id="mounts-tbody">
-                <tr><td colspan="5" class="muted">Loading...</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </article>
-
-        <article class="card">
-          <div class="section-head">
-            <h2>Daily HTML Reports</h2>
-            <a href="/reports/latest.html" target="_blank" rel="noopener" class="link">Open Latest &rarr;</a>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Report</th><th>Size</th><th>Updated</th><th>Action</th></tr>
-              </thead>
-              <tbody id="reports-tbody">
-                <tr><td colspan="4" class="muted">Loading...</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </article>
-      </section>
-
-      <section class="card">
-        <div class="section-head">
-          <h2>Activity &amp; Self-Healing Logs</h2>
-          <div class="tab-group" role="tablist">
-            <button type="button" class="tab-btn active" data-log="autonix" role="tab" aria-selected="true">Autonix &amp; Healing</button>
-            <button type="button" class="tab-btn" data-log="alerts" role="tab" aria-selected="false">Alerts</button>
-          </div>
-        </div>
-        <ul class="log-feed" id="log-feed">
-          <li class="muted">Loading logs...</li>
-        </ul>
-      </section>
-    </main>
-  </div>
-
-  <dialog id="config-dialog" class="dialog">
-    <div class="dialog-head">
-      <h2>Active Configuration (autonix.conf)</h2>
-      <button type="button" id="btn-close-config" class="btn btn-ghost" aria-label="Close dialog">&times;</button>
-    </div>
-    <div class="dialog-body">
-      <table class="kv-table">
-        <tbody id="config-tbody"></tbody>
-      </table>
-    </div>
-  </dialog>
-
-  <script src="/app.js" defer></script>
+  <div id="root"></div>
+  <script type="module" src="/src/main.jsx"></script>
 </body>
+
 </html>
